@@ -1,8 +1,112 @@
-require("dotenv").config();const {Client,GatewayIntentBits,Partials,REST,Routes}=require("discord.js");const fs=require("fs"),path=require("path");const token=process.env.DISCORD_TOKEN,prefix=process.env.PREFIX||"-";if(!token){console.error("DISCORD_TOKEN missing");process.exit(1);}
-const client=new Client({allowedMentions:{parse:["users"],repliedUser:true},intents:[GatewayIntentBits.Guilds,GatewayIntentBits.GuildMessages,GatewayIntentBits.MessageContent,GatewayIntentBits.GuildMembers,GatewayIntentBits.GuildModeration,GatewayIntentBits.GuildMessageReactions],partials:[Partials.Channel,Partials.Message,Partials.Reaction,Partials.User,Partials.GuildMember]});client.modules=[];client.commands=new Map();
-for(const f of fs.readdirSync(path.join(__dirname,"commands")).filter(x=>x.endsWith(".js"))){try{let m=require("./commands/"+f);client.modules.push(m);for(let c of m.commands||[]){client.commands.set(c.name,c);for(let a of c.aliases||[])client.commands.set(a,c);}console.log("Loaded",f);}catch(e){console.error("Load error",f,e);}}
-client.on("messageCreate",async m=>{if(!m.guild||m.author.bot)return;try{for(let mod of client.modules)if(mod.handleMessage)await mod.handleMessage(m,client);if(!m.content.startsWith(prefix))return;let a=m.content.slice(prefix.length).trim().split(/\s+/),n=a.shift()?.toLowerCase(),c=client.commands.get(n);if(c)await c.execute(m,a,client);}catch(e){console.error(e);m.reply("Artix command error.").catch(()=>{});}});
-client.on("interactionCreate",async i=>{if(!i.isChatInputCommand())return;try{for(let m of client.modules)if(m.handlers?.[i.commandName])return await m.handlers[i.commandName](i,client);}catch(e){console.error(e);if(i.isRepliable())i.reply({content:"Artix command error.",ephemeral:true}).catch(()=>{});}});
-client.on("guildMemberAdd",async m=>{for(let x of client.modules)if(x.handleMemberAdd)await x.handleMemberAdd(m,client).catch(console.error);});
-client.once("ready",async()=>{console.log(`Artix online: ${client.user.tag}`);let statuses=["Type /help for a wave of commands!","Ensuring uptime stability ⚡","Boosting performance to max levels 🚀","Artix | Your ultimate Discord companion ✨"],i=0;const rotate=()=>{client.user.setPresence({activities:[{name:statuses[i],type:0}],status:"dnd"});i=(i+1)%statuses.length;};rotate();setInterval(rotate,10000);let body=client.modules.flatMap(m=>m.slash||[]);if(process.env.CLIENT_ID){let rest=new REST({version:"10"}).setToken(token);try{await rest.put(process.env.GUILD_ID?Routes.applicationGuildCommands(process.env.CLIENT_ID,process.env.GUILD_ID):Routes.applicationCommands(process.env.CLIENT_ID),{body});console.log("Slash commands registered.");}catch(e){console.error("Slash registration error",e);}}});
-client.on("error",console.error);process.on("unhandledRejection",console.error);client.login(token).catch(e=>{console.error(e);process.exit(1);});
+require("dotenv").config();
+const fs = require("fs");
+const path = require("path");
+const { Client, GatewayIntentBits, REST, Routes, ActivityType, MessageFlags } = require("discord.js");
+const router = require("./utils/router");
+const { db, save, file } = require("./utils/store");
+const { failure } = require("./utils/ui");
+
+const token = process.env.DISCORD_TOKEN;
+if (!token) {
+  console.error("DISCORD_TOKEN missing");
+  process.exit(1);
+}
+
+const client = new Client({
+  allowedMentions: { parse: ["users"], repliedUser: true },
+  intents: [
+    GatewayIntentBits.Guilds, GatewayIntentBits.GuildMembers, GatewayIntentBits.GuildModeration,
+    GatewayIntentBits.GuildMessages, GatewayIntentBits.MessageContent, GatewayIntentBits.GuildVoiceStates,
+  ],
+});
+
+const modules = fs.readdirSync(path.join(__dirname, "commands"))
+  .filter((f) => f.endsWith(".js"))
+  .map((f) => require(`./commands/${f}`));
+modules.forEach(router.register);
+client.modules = modules;
+
+const each = async (hook, ...args) => {
+  for (const mod of modules) {
+    if (mod[hook] && (await mod[hook](...args).catch(console.error)) === true) return true;
+  }
+  return false;
+};
+
+client.on("messageCreate", async (message) => {
+  if (!message.guild || message.author.bot || !message.member) return;
+  // A module returning true (automod, ticket code) has consumed the message.
+  if (await each("onMessage", message)) return;
+  await router.runPrefix(message, client);
+});
+
+client.on("messageUpdate", async (_, message) => {
+  if (!message.guild || message.partial || message.author.bot || !message.member) return;
+  await each("onEdit", message);
+});
+
+client.on("interactionCreate", async (interaction) => {
+  if (!interaction.inGuild()) return;
+  if (interaction.isChatInputCommand()) return router.runSlash(interaction, client);
+  // Buttons, menus and modals use customIds shaped "module:action:argument".
+  const [key, action, arg] = interaction.customId.split(":");
+  const handler = modules.find((m) => m.components?.[key])?.components[key];
+  if (!handler) return;
+  try {
+    if (db.maintenance && !router.isMainOwner(interaction.user.id)) {
+      return await interaction.reply({ embeds: [failure("Artix is under maintenance.", "Maintenance mode")], flags: MessageFlags.Ephemeral });
+    }
+    await handler(interaction, action, arg);
+  } catch (e) {
+    const payload = { embeds: [router.errorEmbed(e)], flags: MessageFlags.Ephemeral };
+    await (interaction.deferred || interaction.replied ? interaction.followUp(payload) : interaction.reply(payload)).catch(console.error);
+  }
+});
+
+client.on("guildMemberAdd", (member) => each("onMemberAdd", member));
+
+const statuses = [
+  "Type /help for a wave of commands!", "Ensuring uptime stability ⚡",
+  "Boosting performance to max levels 🚀", "Artix | Your ultimate Discord companion ✨",
+];
+let statusIndex = 0;
+function rotateStatus() {
+  const name = db.maintenance ? "🛠️ Under maintenance" : statuses[statusIndex++ % statuses.length];
+  client.user.setPresence({ status: db.maintenance ? "idle" : "dnd", activities: [{ name, type: ActivityType.Playing }] });
+}
+
+client.once("clientReady", async () => {
+  console.log(`Artix online: ${client.user.tag} (data: ${file})`);
+  db.stats.firstStart ??= Date.now();
+  db.stats.restarts++;
+  save();
+  rotateStatus();
+  setInterval(rotateStatus, 10_000);
+
+  let busy = false;
+  setInterval(async () => {
+    if (busy) return;
+    busy = true;
+    await each("onTick", client);
+    busy = false;
+  }, 5_000);
+
+  if (!process.env.CLIENT_ID) return;
+  const route = process.env.GUILD_ID
+    ? Routes.applicationGuildCommands(process.env.CLIENT_ID, process.env.GUILD_ID)
+    : Routes.applicationCommands(process.env.CLIENT_ID);
+  try {
+    const body = router.slashJSON();
+    await new REST().setToken(token).put(route, { body });
+    console.log(`${body.length} slash commands registered.`);
+  } catch (e) {
+    console.error("Slash registration error", e);
+  }
+});
+
+client.on("error", console.error);
+process.on("unhandledRejection", console.error);
+client.login(token).catch((e) => {
+  console.error(e);
+  process.exit(1);
+});
