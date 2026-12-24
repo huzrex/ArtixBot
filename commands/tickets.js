@@ -3,7 +3,7 @@ const {
   ModalBuilder, TextInputBuilder, TextInputStyle, ChannelType, PermissionFlagsBits: P, MessageFlags, AttachmentBuilder,
 } = require("discord.js");
 const { db, save } = require("../utils/store");
-const { embed, success, warning, failure, UserError, time, COLORS } = require("../utils/ui");
+const { card, embed, success, warning, failure, UserError, time, COLORS } = require("../utils/ui");
 const { modlog } = require("../utils/modlog");
 
 // Discord only offers these four button colors.
@@ -33,13 +33,13 @@ function builder(d) {
   const roleMenu = new RoleSelectMenuBuilder().setCustomId("ticket:role").setPlaceholder("Staff role (optional)").setMinValues(0);
   const colorMenu = new StringSelectMenuBuilder().setCustomId("ticket:color").setPlaceholder("Button color")
     .addOptions(Object.keys(STYLES).map((c) => ({ label: c, value: c, default: c === d.color })));
-  return {
+  return card({
     embeds: [e],
     components: [
       row(channelMenu), row(categoryMenu), row(roleMenu), row(colorMenu),
       row(button("text", "Edit text", ButtonStyle.Primary, { emoji: "✏️" }), button("create", "Create", ButtonStyle.Success, { emoji: "✅" }), button("cancel", "Cancel", ButtonStyle.Danger)),
     ],
-  };
+  });
 }
 
 function textModal(d) {
@@ -63,10 +63,10 @@ function newCode(guildId) {
 async function sendPanel(guild, panel) {
   const channel = guild.channels.cache.get(panel.channelId);
   if (!channel) throw new UserError("The panel channel no longer exists. Run `tsetup` again.");
-  await channel.send({
+  await channel.send(card({
     embeds: [embed(panel.title, panel.description)],
     components: [row(button(`open:${panel.code}`, panel.label, STYLES[panel.color], { emoji: "🎫" }))],
-  });
+  }));
   return channel;
 }
 
@@ -115,7 +115,7 @@ async function openTicket(guild, user, panel) {
     });
     const t = (db.tickets[channel.id] = { guildId: guild.id, userId: user.id, number, roleId, claimedBy: null, open: true, createdAt: Date.now() });
     save();
-    await channel.send({ content: `${user}`, embeds: [ticketEmbed(t)], components: [ticketButtons(t)] });
+    await channel.send(card({ content: `${user}`, embeds: [ticketEmbed(t)], components: [ticketButtons(t)] }));
     return channel;
   } finally {
     opening.delete(lock);
@@ -220,7 +220,7 @@ const commands = [
   })),
 ];
 
-const secret = (e) => ({ embeds: [e], flags: MessageFlags.Ephemeral });
+const secret = (e) => card({ embeds: [e], flags: MessageFlags.Ephemeral });
 
 const components = {
   ticket: async (i, action, arg) => {
@@ -229,25 +229,25 @@ const components = {
       if (!panel) return i.reply(secret(failure("This panel was deleted.")));
       await i.deferReply({ flags: MessageFlags.Ephemeral });
       const channel = await openTicket(i.guild, i.user, panel);
-      return i.editReply({ embeds: [success("Ticket opened", `Head to ${channel}`)] });
+      return i.editReply(card(success("Ticket opened", `Head to ${channel}`)));
     }
     if (["claim", "unclaim", "close", "confirm", "keep"].includes(action)) {
-      if (action === "keep") return i.update({ embeds: [success("Cancelled", "The ticket stays open.")], components: [] });
+      if (action === "keep") return i.update(card(success("Cancelled", "The ticket stays open.")));
       const t = ticketOf(i.channel);
       if (action === "claim" || action === "unclaim") {
         const note = claim(i.member, t, action === "claim");
-        await i.update({ embeds: [ticketEmbed(t)], components: [ticketButtons(t)] });
-        return i.followUp({ embeds: [note] });
+        await i.update(card({ embeds: [ticketEmbed(t)], components: [ticketButtons(t)] }));
+        return i.followUp(card(note));
       }
       canClose(i.member, t);
       if (action === "close") {
-        return i.reply({
+        return i.reply(card({
           embeds: [warning("Close this ticket?", "The channel is deleted after closing.")],
           components: [row(button("confirm", "Close ticket", ButtonStyle.Danger), button("keep", "Keep open", ButtonStyle.Secondary))],
           flags: MessageFlags.Ephemeral,
-        });
+        }));
       }
-      await i.update({ embeds: [warning("Closing ticket", "This channel will be deleted in 5 seconds.")], components: [] });
+      await i.update(card(warning("Closing ticket", "This channel will be deleted in 5 seconds.")));
       return closeTicket(i.channel, i.user, t);
     }
 
@@ -264,7 +264,7 @@ const components = {
     if (action === "color") d.color = i.values[0];
     if (action === "cancel") {
       drafts.delete(i.message.id);
-      return i.update({ embeds: [failure("No panel was created.", "Setup cancelled")], components: [] });
+      return i.update(card(failure("No panel was created.", "Setup cancelled")));
     }
     if (action === "create") {
       if (!d.channelId || !d.categoryId) return i.reply(secret(failure("Select the panel channel and the ticket category first.")));
@@ -273,13 +273,12 @@ const components = {
       db.ticketPanels[`${i.guildId}:${code}`] = { ...options, code, guildId: i.guildId };
       save();
       drafts.delete(i.message.id);
-      return i.update({
+      return i.update(card({
         embeds: [
           success("Panel created successfully", `**Channel:** <#${d.channelId}>\n**Category:** <#${d.categoryId}>\n**Button:** ${d.label} (${d.color})`),
           embed("🔑 Your panel code", `# ${code}\nType \`${code}\` in chat to send the panel.`, COLORS.info),
         ],
-        components: [],
-      });
+      }));
     }
     return i.update(builder(d));
   },
@@ -293,10 +292,10 @@ async function onMessage(message) {
   if (!panel || !message.member.permissions.has(P.ManageGuild) || db.maintenance) return false;
   try {
     const channel = await sendPanel(message.guild, panel);
-    await message.reply({ embeds: [success("Panel sent", `Posted in ${channel}`)] });
+    await message.reply(card(success("Panel sent", `Posted in ${channel}`)));
   } catch (e) {
     console.error(e);
-    await message.reply({ embeds: [failure(e instanceof UserError ? e.message : "I could not post there. Check my channel permissions.")] });
+    await message.reply(card(failure(e instanceof UserError ? e.message : "I could not post there. Check my channel permissions.")));
   }
   return true;
 }

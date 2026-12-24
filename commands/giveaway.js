@@ -1,7 +1,7 @@
 const ms = require("ms");
 const { ActionRowBuilder, ButtonBuilder, ButtonStyle, MessageFlags } = require("discord.js");
 const { db, save } = require("../utils/store");
-const { embed, success, warning, failure, UserError, time, COLORS } = require("../utils/ui");
+const { card, embed, success, warning, failure, UserError, time, COLORS } = require("../utils/ui");
 
 const id = { name: "id", type: "string", required: true, description: "Giveaway message ID" };
 
@@ -16,7 +16,7 @@ function view(g) {
   );
   const join = new ButtonBuilder().setCustomId("giveaway:join").setLabel(ended ? "Closed" : "Enter / Leave").setEmoji("🎉")
     .setStyle(ButtonStyle.Primary).setDisabled(ended);
-  return { embeds: [e], components: [new ActionRowBuilder().addComponents(join)] };
+  return card({ embeds: [e], components: [new ActionRowBuilder().addComponents(join)] });
 }
 
 function draw(entries, count) {
@@ -45,10 +45,9 @@ async function finish(client, messageId) {
   const { channel, message } = await fetchMessage(client, g, messageId);
   await message?.edit(view(g)).catch(console.error);
   const mentions = g.winnerIds.map((w) => `<@${w}>`).join(" ");
-  await channel?.send({
-    content: mentions || undefined,
+  await channel?.send(card({
     embeds: [mentions ? success("Giveaway winner", `Congratulations ${mentions}, you won **${g.prize}**!`) : warning("Giveaway ended", `Nobody entered for **${g.prize}**.`)],
-  }).catch(console.error);
+  })).catch(console.error);
 }
 
 const manage = { perm: "ManageGuild", private: true };
@@ -119,13 +118,13 @@ const components = {
   giveaway: async (i) => {
     const g = db.giveaways[i.message.id];
     if (!g || g.status !== "running" || g.endsAt <= Date.now()) {
-      return i.reply({ embeds: [failure("This giveaway is closed.")], flags: MessageFlags.Ephemeral });
+      return i.reply(card({ embeds: [failure("This giveaway is closed.")], flags: MessageFlags.Ephemeral }));
     }
     const joined = g.entries.includes(i.user.id);
     g.entries = joined ? g.entries.filter((e) => e !== i.user.id) : [...g.entries, i.user.id];
     save();
     await i.update(view(g));
-    await i.followUp({ embeds: [success(joined ? "You left the giveaway" : "You are entered", g.prize)], flags: MessageFlags.Ephemeral });
+    await i.followUp(card({ embeds: [success(joined ? "You left the giveaway" : "You are entered", g.prize)], flags: MessageFlags.Ephemeral }));
   },
 };
 

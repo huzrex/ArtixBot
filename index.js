@@ -4,7 +4,7 @@ const path = require("path");
 const { Client, GatewayIntentBits, REST, Routes, ActivityType, MessageFlags } = require("discord.js");
 const router = require("./utils/router");
 const { db, save, file } = require("./utils/store");
-const { failure } = require("./utils/ui");
+const { card, failure, setBrand } = require("./utils/ui");
 
 const token = process.env.DISCORD_TOKEN;
 if (!token) {
@@ -54,16 +54,17 @@ client.on("interactionCreate", async (interaction) => {
   if (!handler) return;
   try {
     if (db.maintenance && !router.isMainOwner(interaction.user.id)) {
-      return await interaction.reply({ embeds: [failure("Artix is under maintenance.", "Maintenance mode")], flags: MessageFlags.Ephemeral });
+      return await interaction.reply(card({ embeds: [failure("Artix is under maintenance.", "Maintenance mode")], flags: MessageFlags.Ephemeral }));
     }
     await handler(interaction, action, arg);
   } catch (e) {
-    const payload = { embeds: [router.errorEmbed(e)], flags: MessageFlags.Ephemeral };
+    const payload = card({ embeds: [router.errorEmbed(e)], flags: MessageFlags.Ephemeral });
     await (interaction.deferred || interaction.replied ? interaction.followUp(payload) : interaction.reply(payload)).catch(console.error);
   }
 });
 
 client.on("guildMemberAdd", (member) => each("onMemberAdd", member));
+client.on("guildMemberUpdate", (before, after) => each("onMemberUpdate", before, after));
 
 const statuses = [
   "Type /help for a wave of commands!", "Ensuring uptime stability ⚡",
@@ -77,6 +78,9 @@ function rotateStatus() {
 
 client.once("clientReady", async () => {
   console.log(`Artix online: ${client.user.tag} (data: ${file})`);
+  setBrand(client.user.displayAvatarURL({ extension: "png", size: 256 }));
+  // Boost changes are only reported for members the bot has loaded.
+  for (const guild of client.guilds.cache.values()) await guild.members.fetch().catch(console.error);
   db.stats.firstStart ??= Date.now();
   db.stats.restarts++;
   save();
