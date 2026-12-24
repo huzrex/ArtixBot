@@ -1,3 +1,4 @@
+const { ActionRowBuilder, ButtonBuilder, ButtonStyle } = require("discord.js");
 const { db, save } = require("../utils/store");
 const { card, embed, success, failure, UserError, time, duration, COLORS } = require("../utils/ui");
 
@@ -130,8 +131,46 @@ const commands = [
   { name: "say", description: "Make Artix say something", perm: "ManageMessages", options: [text], run: (ctx, a) => ctx.reply(embed("💬 Message", a.text)) },
   { name: "announce", description: "Send an announcement", perm: "ManageMessages", options: [text], run: (ctx, a) => ctx.reply(embed("📢 Announcement", a.text, COLORS.info)) },
   {
-    name: "invite", description: "Invite Artix",
-    run: (ctx) => ctx.reply(embed("🔗 Invite Artix", `[Add Artix to your server](https://discord.com/oauth2/authorize?client_id=${ctx.client.user.id}&scope=bot+applications.commands&permissions=8)`)),
+    name: "invite", description: "Invite Artix to your server",
+    run: (ctx) => {
+      const url = `https://discord.com/oauth2/authorize?client_id=${ctx.client.user.id}&scope=bot+applications.commands&permissions=8`;
+      const button = new ButtonBuilder().setLabel("Invite Artix").setStyle(ButtonStyle.Link).setURL(url);
+      return ctx.reply({ embeds: [embed("🔗 Invite Artix", "Add Artix to your server with the button below.")], components: [new ActionRowBuilder().addComponents(button)] });
+    },
+  },
+  {
+    name: "botowner", description: "Who owns Artix",
+    run: async (ctx) => {
+      const id = process.env.BOT_OWNER_ID;
+      const user = id ? await ctx.client.users.fetch(id).catch(() => null) : null;
+      const e = embed("👑 Bot Owner", "Artix is owned by **Huzrex**.");
+      if (user) e.setThumbnail(user.displayAvatarURL()).addFields({ name: "Discord", value: `${user}`, inline: true });
+      return ctx.reply(e);
+    },
+  },
+  {
+    name: "banner", description: "Show a user's profile banner", options: [userOption],
+    run: async (ctx, a) => {
+      // Banners are only included when the user is fetched fresh.
+      const user = await ctx.client.users.fetch((a.user || ctx.user).id, { force: true });
+      return ctx.reply(image(`🖼️ ${user.username}'s banner`, user.bannerURL({ size: 1024 })));
+    },
+  },
+  {
+    name: "boosters", description: "List the server boosters",
+    run: async (ctx) => {
+      const boosters = [...(await ctx.guild.members.fetch()).filter((m) => m.premiumSince).values()];
+      const lines = boosters.slice(0, 30).map((m) => `${m} — since ${time(m.premiumSinceTimestamp, "D")}`);
+      return ctx.reply(embed(`💎 Boosters (${boosters.length})`, lines.join("\n") || "Nobody is boosting yet."));
+    },
+  },
+  {
+    name: "roles", description: "List the server roles",
+    run: (ctx) => {
+      const roles = [...ctx.guild.roles.cache.values()].filter((r) => r.id !== ctx.guild.id).sort((a, z) => z.position - a.position);
+      const more = roles.length > 50 ? ` and ${roles.length - 50} more` : "";
+      return ctx.reply(embed(`🏷️ Roles (${roles.length})`, roles.slice(0, 50).join(" ") + more || "No roles yet."));
+    },
   },
 ];
 
