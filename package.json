@@ -1,0 +1,5 @@
+{
+  "name":"artix-discord-bot","version":"2.0.0","description":"Artix multipurpose Discord bot","main":"index.js",
+  "scripts":{"start":"node index.js"},
+  "dependencies":{"discord.js":"^14.19.3","dotenv":"^16.6.1","ms":"^2.1.3"}
+}
