@@ -1,5 +1,5 @@
 const { db, save } = require("../utils/store");
-const { embed, success, failure, UserError, time, duration, COLORS } = require("../utils/ui");
+const { card, embed, success, failure, UserError, time, duration, COLORS } = require("../utils/ui");
 
 const PING_LOADING_SECONDS = 5;
 const sleep = (t) => new Promise((r) => setTimeout(r, t));
@@ -31,19 +31,19 @@ const commands = [
     run: async (ctx) => {
       const sent = await ctx.reply(loading(0));
       const before = Date.now();
-      await sent.edit({ embeds: [loading(0)] });
+      await sent.edit(card(loading(0)));
       const api = Date.now() - before;
       for (let step = 1; step <= 5; step++) {
         await sleep((PING_LOADING_SECONDS * 1000) / 5);
-        if (step < 5) await sent.edit({ embeds: [loading(step)] });
+        if (step < 5) await sent.edit(card(loading(step)));
       }
-      await sent.edit({
-        embeds: [embed("🏓 Pong", null, COLORS.success).addFields(
+      await sent.edit(card(
+        embed("🏓 Pong", null, COLORS.success).addFields(
           { name: "Gateway", value: `${Math.max(0, Math.round(ctx.client.ws.ping))}ms`, inline: true },
           { name: "API", value: `${api}ms`, inline: true },
           { name: "Uptime", value: duration(process.uptime() * 1000), inline: true },
-        )],
-      });
+        ),
+      ));
     },
   },
   { name: "uptime", description: "Uptime and system status", run: (ctx) => ctx.reply(statusEmbed(ctx.client)) },
@@ -56,7 +56,7 @@ const commands = [
         save();
         return ctx.reply(success("Status panel turned off"));
       }
-      const message = await a.channel.send({ embeds: [statusEmbed(ctx.client)] }).catch(() => {
+      const message = await a.channel.send(card(statusEmbed(ctx.client))).catch(() => {
         throw new UserError("I cannot send messages in that channel.");
       });
       db.uptimePanels[ctx.guild.id] = { channelId: a.channel.id, messageId: message.id };
@@ -141,7 +141,7 @@ async function onTick(client) {
   lastUpdate = Date.now();
   for (const panel of Object.values(db.uptimePanels)) {
     const channel = client.channels.cache.get(panel.channelId);
-    await channel?.messages.edit(panel.messageId, { embeds: [statusEmbed(client)] }).catch(() => {});
+    await channel?.messages.edit(panel.messageId, card(statusEmbed(client))).catch(() => {});
   }
 }
 

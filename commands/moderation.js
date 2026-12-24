@@ -1,7 +1,7 @@
 const ms = require("ms");
 const { PermissionFlagsBits: P } = require("discord.js");
 const { db, save, settings } = require("../utils/store");
-const { embed, success, warning, UserError, permName, time, duration } = require("../utils/ui");
+const { card, embed, success, warning, UserError, permName, time, duration } = require("../utils/ui");
 const { modlog } = require("../utils/modlog");
 
 const member = { name: "member", type: "member", required: true, description: "Target member" };
@@ -52,7 +52,7 @@ async function done(ctx, title, target, why, extra = []) {
 const audit = (ctx, why) => `${ctx.user.tag}: ${why || "No reason given"}`.slice(0, 512);
 
 async function notify(ctx, target, action, why) {
-  await target.send({ embeds: [warning(`You were ${action} in ${ctx.guild.name}`, why || "No reason given")] }).catch(() => {});
+  await target.send(card(warning(`You were ${action} in ${ctx.guild.name}`, why || "No reason given"))).catch(() => {});
 }
 
 async function ban(ctx, user, why, deleteSeconds = 0) {
@@ -200,7 +200,7 @@ const commands = [
       const e = success("Messages cleared", `Deleted **${deleted.size}** message(s).`);
       if (ctx.interaction) await ctx.reply(e);
       else {
-        const note = await ctx.channel.send({ embeds: [e] });
+        const note = await ctx.channel.send(card(e));
         setTimeout(() => note.delete().catch(() => {}), 5000);
       }
       await modlog(ctx.guild, success("Purge", `**${deleted.size}** message(s) in ${ctx.channel} by ${ctx.user}`));
@@ -302,4 +302,4 @@ async function onTick(client) {
   for (const t of due) await client.guilds.cache.get(t.guildId)?.members.unban(t.userId, "Tempban expired").catch(console.error);
 }
 
-module.exports = { category: { key: "moderation", label: "Moderation", emoji: "🛡️", blurb: "Bans, warnings, channels and voice" }, commands, onTick };
+module.exports = { category: { key: "moderation", label: "Moderation", emoji: "🛡️", blurb: "Bans, warnings, channels and voice" }, commands, onTick, guardRole };

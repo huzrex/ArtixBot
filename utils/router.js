@@ -1,10 +1,14 @@
 // Every command is defined once and works as both a prefix and a slash command.
 const { SlashCommandBuilder, ChannelType, MessageFlags } = require("discord.js");
 const { db, settings } = require("./store");
-const { embed, failure, UserError, permName, COLORS } = require("./ui");
+const { card, failure, UserError, permName } = require("./ui");
 
-const PREFIX = process.env.PREFIX || "-";
+const DEFAULT_PREFIX = process.env.PREFIX || "-";
+const MAX_PREFIXES = 2;
 const isMainOwner = (id) => id === process.env.BOT_OWNER_ID;
+// The main owner and extra owners can type commands without a prefix.
+const isTrusted = (id) => isMainOwner(id) || db.extraOwners.includes(id);
+const prefixes = (guildId) => db.settings[guildId]?.prefixes || [DEFAULT_PREFIX];
 
 const commands = new Map();
 
@@ -36,8 +40,8 @@ function slashJSON() {
   });
 }
 
-const usage = (c) =>
-  `\`${PREFIX}${c.name}${c.options.map((o) => (o.required ? ` <${o.name}>` : ` [${o.name}]`)).join("")}\``;
+const usage = (c, prefix = DEFAULT_PREFIX) =>
+  `\`${prefix}${c.name}${c.options.map((o) => (o.required ? ` <${o.name}>` : ` [${o.name}]`)).join("")}\``;
 
 const idFrom = (token) => token?.match(/^(?:<(?:@!?|@&|#))?(\d{15,21})>?$/)?.[1];
 
@@ -53,7 +57,7 @@ async function resolveToken(type, token, guild, client) {
   return null;
 }
 
-async function parsePrefix(command, tokens, message) {
+async function parsePrefix(command, tokens, message, prefix) {
   const args = {};
   let i = 0;
   for (let n = 0; n < command.options.length; n++) {
@@ -61,11 +65,12 @@ async function parsePrefix(command, tokens, message) {
     const last = n === command.options.length - 1;
     const token = tokens[i];
     if (token === undefined) {
-      if (o.required) throw new UserError(`Missing **${o.name}**.\nUsage: ${usage(command)}`, "Wrong usage");
+      if (o.required) throw new UserError(`Missing **${o.name}**.\nUsage: ${usage(command, prefix)}`, "Wrong usage");
       continue;
     }
     if (o.type === "string" && last) {
       args[o.name] = tokens.slice(i).join(" ");
+      i = tokens.length;
       break;
     }
     // A suffix (like "2w" for winners) keeps numbers in free text from being read as this option.
@@ -73,13 +78,13 @@ async function parsePrefix(command, tokens, message) {
     let value = await resolveToken(o.type, raw, message.guild, message.client);
     if (value !== null && o.choices && !o.choices.includes(String(value).toLowerCase())) value = null;
     if (value === null) {
-      if (o.required) throw new UserError(`Invalid **${o.name}**: \`${token.slice(0, 50)}\`\nUsage: ${usage(command)}`, "Wrong usage");
+      if (o.required) throw new UserError(`Invalid **${o.name}**: \`${token.slice(0, 50)}\`\nUsage: ${usage(command, prefix)}`, "Wrong usage");
       continue;
     }
     args[o.name] = o.choices ? value.toLowerCase() : value;
     i++;
   }
-  return args;
+  return { args, leftover: tokens.length - i };
 }
 
 function parseSlash(command, interaction) {
@@ -121,8 +126,6 @@ function check(command, { member, channel, user, guild }) {
   }
 }
 
-const asPayload = (p) => (p?.data ? { embeds: [p] } : p);
-
 function errorEmbed(e) {
   if (e instanceof UserError) return failure(e.message, e.title);
   console.error(e);
@@ -131,18 +134,31 @@ function errorEmbed(e) {
 }
 
 async function runPrefix(message, client) {
-  if (!message.content.startsWith(PREFIX)) return;
-  const tokens = message.content.slice(PREFIX.length).trim().split(/\s+/);
+  const content = message.content.trim();
+  const used = [...prefixes(message.guild.id)].sort((a, z) => z.length - a.length).find((p) => content.startsWith(p));
+  if (!used && !isTrusted(message.author.id)) return;
+  const tokens = content.slice(used?.length || 0).trim().split(/\s+/);
   const command = commands.get(tokens.shift()?.toLowerCase());
   if (!command) return;
-  const send = (p) => message.reply({ ...asPayload(p), failIfNotExists: false });
+  const send = (p) => message.reply({ ...card(p), failIfNotExists: false });
+  const prefix = used ?? "";
   try {
     const ctx = {
       client, message, guild: message.guild, channel: message.channel, member: message.member,
-      user: message.author, reply: send,
+      user: message.author, reply: send, prefix: used || prefixes(message.guild.id)[0],
     };
+    // Without a prefix, stay quiet unless the message really reads as a command.
+    let parsed;
+    try {
+      parsed = await parsePrefix(command, tokens, message, prefix);
+    } catch (e) {
+      if (!used && tokens.length) return;
+      check(command, ctx);
+      throw e;
+    }
+    if (!used && parsed.leftover) return;
     check(command, ctx);
-    await command.run(ctx, await parsePrefix(command, tokens, message));
+    await command.run(ctx, parsed.args);
   } catch (e) {
     await send(errorEmbed(e)).catch(console.error);
   }
@@ -155,11 +171,11 @@ async function runSlash(interaction, client) {
   try {
     const ctx = {
       client, interaction, guild: interaction.guild, channel: interaction.channel, member: interaction.member,
-      user: interaction.user,
+      user: interaction.user, prefix: prefixes(interaction.guildId)[0],
       reply: async (p) => {
-        if (replied) return interaction.followUp(asPayload(p));
+        if (replied) return interaction.followUp(card(p));
         replied = true;
-        return interaction.editReply(asPayload(p));
+        return interaction.editReply(card(p));
       },
     };
     check(command, ctx);
@@ -167,12 +183,13 @@ async function runSlash(interaction, client) {
     await interaction.deferReply(command.private ? { flags: MessageFlags.Ephemeral } : {});
     await command.run(ctx, args);
   } catch (e) {
-    const payload = { embeds: [errorEmbed(e)] };
+    const error = errorEmbed(e);
+    const payload = card(error);
     const sent = interaction.deferred || interaction.replied
       ? (replied ? interaction.followUp(payload) : interaction.editReply(payload))
-      : interaction.reply({ ...payload, flags: MessageFlags.Ephemeral });
+      : interaction.reply(card({ embeds: [error], flags: MessageFlags.Ephemeral }));
     await sent.catch(console.error);
   }
 }
 
-module.exports = { PREFIX, commands, register, slashJSON, usage, runPrefix, runSlash, check, errorEmbed, isMainOwner };
+module.exports = { DEFAULT_PREFIX, MAX_PREFIXES, prefixes, isTrusted, commands, register, slashJSON, usage, runPrefix, runSlash, check, errorEmbed, isMainOwner };

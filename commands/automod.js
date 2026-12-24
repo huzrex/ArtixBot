@@ -1,6 +1,6 @@
 const { ActionRowBuilder, ButtonBuilder, ButtonStyle, PermissionFlagsBits: P, MessageFlags } = require("discord.js");
 const { db, save } = require("../utils/store");
-const { embed, success, warning, UserError } = require("../utils/ui");
+const { card, embed, success, warning, UserError } = require("../utils/ui");
 const { modlog } = require("../utils/modlog");
 
 const RULES = {
@@ -30,7 +30,7 @@ function panel(guildId) {
     button("master", c.enabled ? "AutoMod: On" : "AutoMod: Off", c.enabled),
     ...Object.entries(RULES).map(([k, label]) => button(`rule:${k}`, label, c.rules[k])),
   ];
-  return { embeds: [e], components: [0, 4].map((i) => new ActionRowBuilder().addComponents(buttons.slice(i, i + 4))) };
+  return card({ embeds: [e], components: [0, 4].map((i) => new ActionRowBuilder().addComponents(buttons.slice(i, i + 4))) });
 }
 
 const history = new Map(); // recent messages per member
@@ -80,7 +80,7 @@ async function moderate(message, isEdit = false) {
     action = `Timed out for ${c.timeoutMinutes} minutes`;
     strikes.delete(key);
   }
-  const note = await message.channel.send({ embeds: [warning("AutoMod", `${message.author}, ${why.toLowerCase()}.\n**${action}**`)] }).catch(() => null);
+  const note = await message.channel.send(card(warning("AutoMod", `${message.author}, ${why.toLowerCase()}.\n**${action}**`))).catch(() => null);
   if (note) setTimeout(() => note.delete().catch(() => {}), 6000);
   await modlog(message.guild, warning("AutoMod action", `**Member:** ${message.author}\n**Channel:** ${message.channel}\n**Rule:** ${why}\n**Action:** ${action}`));
   return true;
@@ -103,7 +103,7 @@ const commands = [
     run: async (ctx, a) => {
       const c = config(ctx.guild.id);
       await ctx.message?.delete().catch(() => {});
-      const send = (p) => (ctx.interaction ? ctx.reply(p) : ctx.channel.send({ embeds: [p] }));
+      const send = (p) => (ctx.interaction ? ctx.reply(p) : ctx.channel.send(card(p)));
       if (a.action === "list") return send(embed("🚫 Blocked words", c.words.map((w) => `||${w}||`).join(", ") || "None."));
       if (!a.word) throw new UserError("Give a word to add or remove.");
       toggle(c.words, a.word.toLowerCase().trim(), a.action === "add");
